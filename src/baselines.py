@@ -2,6 +2,7 @@
 puis appliquées aux trois splits. Aucune ne voit les données propres.
 
 Quijote  : mean, knn, interp (le long de k, en log-log)
+Blood64  : mean (moyenne par pixel/canal des pixels observés), inpaint_telea, inpaint_ns (OpenCV)
 """
 from __future__ import annotations
 
@@ -65,3 +66,34 @@ def select_by_self_masking(Pk_corr: np.ndarray, val_idx: np.ndarray, impute_fn, 
     P[hide] = np.nan
     rec = impute_fn(P)
     return float(np.abs(np.log10(rec[hide]) - np.log10(Pk_corr[hide])).mean())
+
+
+# =========================================================================== BloodMNIST
+def blood_mean(corr: dict) -> dict[str, np.ndarray]:
+    """Moyenne par position (h, w) et par canal des pixels observés du train corrompu.
+
+    Le centre de l'image est presque toujours dans le bloc masqué, donc on y a peu d'observations :
+    repli sur la moyenne globale par canal quand une position a < 30 observations.
+    """
+    X = corr["train"]["images"].astype(np.float64)
+    obs = (~corr["train"]["mask"])[..., None].astype(np.float64)
+    cnt = obs.sum(0)                                     # (H,W,1)
+    mean_pos = (X * obs).sum(0) / np.maximum(cnt, 1)     # (H,W,3)
+    mean_ch = (X * obs).sum((0, 1, 2)) / obs.sum()       # (3,)
+    fill = np.where(cnt >= 30, mean_pos, mean_ch[None, None, :])
+    fill = np.round(fill).astype(np.uint8)
+    return {s: np.where(corr[s]["mask"][..., None], fill[None], corr[s]["images"])
+            for s in corr}
+
+
+def blood_inpaint(corr: dict, method: str = "telea", radius: int = 3) -> dict[str, np.ndarray]:
+    """Inpainting classique OpenCV (Telea 2004 ou Navier-Stokes), image par image."""
+    import cv2  # pip install opencv-python-headless
+
+    flag = cv2.INPAINT_TELEA if method == "telea" else cv2.INPAINT_NS
+    out = {}
+    for s, d in corr.items():
+        imgs, masks = d["images"], d["mask"].astype(np.uint8) * 255
+        out[s] = np.stack([cv2.inpaint(np.ascontiguousarray(im), m, radius, flag)
+                           for im, m in zip(imgs, masks)])
+    return out

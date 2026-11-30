@@ -1,0 +1,293 @@
+% Rapport — Track 1 : Reconstructing Corrupted Data with Generative Models
+% Compilation : python scripts/build_report.py   (génère tables + faits, puis xelatex ×2)
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=2.2cm]{geometry}
+\usepackage{fontspec}
+\usepackage[french]{babel}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{float}
+\usepackage{caption}
+\usepackage{xcolor}
+\usepackage[colorlinks=true,linkcolor=blue!50!black,urlcolor=blue!50!black,citecolor=blue!50!black]{hyperref}
+\graphicspath{{figures/}}
+\captionsetup{font=small,labelfont=bf}
+
+% ---- faits générés automatiquement (scripts/build_report.py) + valeurs de repli
+\InputIfFileExists{generated/facts.tex}{}{}
+\providecommand{\factQA}{--}\providecommand{\factQB}{--}\providecommand{\factQC}{--}
+\providecommand{\factBA}{--}\providecommand{\factBB}{--}\providecommand{\factBC}{--}
+\providecommand{\factQBestData}{--}\providecommand{\factQBestDataErr}{--}\providecommand{\factQBestTask}{--}
+\providecommand{\factQBestTaskScore}{--}\providecommand{\factQBestTaskFrac}{--}\providecommand{\factQBestE}{--}
+\providecommand{\factQBestEScore}{--}\providecommand{\factQAgree}{--}\providecommand{\factQGenVsBase}{--}
+\providecommand{\factQFracMax}{--}\providecommand{\factQGoodParams}{--}\providecommand{\factQBadParams}{--}
+\providecommand{\factQParamsA}{--}
+\providecommand{\factBBestData}{--}\providecommand{\factBBestDataErr}{--}\providecommand{\factBBestTask}{--}
+\providecommand{\factBBestTaskScore}{--}\providecommand{\factBBestTaskFrac}{--}\providecommand{\factBBestE}{--}
+\providecommand{\factBBestEScore}{--}\providecommand{\factBAgree}{--}\providecommand{\factBGenVsBase}{--}
+\providecommand{\factBFracMax}{--}
+\newcommand{\fig}[3]{\IfFileExists{figures/#1}{\begin{figure}[H]\centering\includegraphics[width=#2\linewidth]{#1}\caption{#3}\end{figure}}{\begin{center}\fbox{\small Figure manquante : \detokenize{#1} (exécuter notebooks/projet\_complet.ipynb)}\end{center}}}
+\newcommand{\tab}[2]{\begin{table}[H]\centering\small\resizebox{\linewidth}{!}{\InputIfFileExists{generated/#1}{}{--}}\caption{#2}\end{table}}
+
+\title{\textbf{Reconstruire des données corrompues avec des modèles génératifs}\\[2pt]
+\large Introduction to Generative AI — Projet, Track 1}
+\author{Richard Kuete \and Clément Samson \and Oussama Khadraoui}
+\date{ESILV A4 — décembre 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Nous reconstruisons des données incomplètes de deux natures très différentes, des spectres de puissance de la matière
+(Quijote, $\approx$75\,\% de bins manquants) et des images de cellules sanguines (BloodMNIST $64\times64$, $\approx$50\,\% de pixels
+manquants dont un bloc central), avec trois familles génératives (VAE, GAN, diffusion) \emph{entraînées uniquement sur les
+données corrompues}, et nous les comparons à des baselines simples. Chaque méthode est évaluée au niveau des données
+(erreur sur les seules entrées manquantes) et au niveau de la tâche (régression des 5 paramètres cosmologiques,
+classification en 8 types cellulaires), en mesurant la fraction de la performance propre récupérée.
+\end{abstract}
+
+\paragraph{Répartition du travail.}
+\begin{center}\small
+\begin{tabular}{p{3.2cm}p{12.6cm}}
+\toprule
+Richard Kuete & Socle commun et Quijote : configuration, chargement et split de Quijote, modèles aval imposés (MLP, CNN),
+évaluation des configurations A à E, métriques, format commun des reconstructions ; baselines $P(k)$ (moyenne, KNN,
+interpolation) ; VAE sur les deux jeux de données. Exploration de Quijote et table de référence dans le notebook.
+Rapport : protocole, tableau de référence, VAE, question~1. \\
+Clément Samson & BloodMNIST et GAN : chargement des images ; baselines images (moyenne, inpainting Telea et
+Navier--Stokes) ; GAIN sur les deux jeux de données ; figures d'images. Exploration et évaluation des images dans le
+notebook. Rapport : baselines, GAN, questions~2 et~5. \\
+Oussama Khadraoui & Diffusion et infrastructure d'entraînement : diffusion conditionnelle (DDIM, incertitude), réseaux
+(U-Net 2D, ResNet 1D dilaté), masques d'auto-supervision, EMA, boucle d'entraînement commune aux trois modèles.
+Évaluation de Quijote et synthèse dans le notebook. Rapport : diffusion, questions~3 et~4, conclusion. \\
+Tous & Analyse des résultats, relecture du rapport, préparation de la présentation. \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+% =====================================================================================
+\section{Problème et règle du jeu}
+Les données réelles sont souvent incomplètes : capteurs défaillants, mesures perdues, régions masquées.
+Un modèle entraîné sur des données propres s'effondre face à de telles entrées. L'objectif est de \emph{compléter} les
+entrées manquantes avec des modèles génératifs, qui apprennent une distribution $p(x)$ et peuvent donc produire
+une valeur plausible conditionnellement à ce qui est observé, $p(x_{\bar o}\mid x_o)$.
+
+\textbf{Règle stricte :} tous les modèles de reconstruction (baselines et génératifs) sont ajustés sur le split
+\emph{train corrompu} uniquement. Les données propres ne servent qu'à l'évaluation et aux configurations de
+référence. Dans le code, les fichiers propres ne sont accessibles que via des fonctions \texttt{load\_*\_clean\_for\_eval},
+appelées exclusivement par le module d'évaluation ; toutes les reconstructions passent par une interface unique
+qui vérifie que les valeurs observées sont conservées à l'identique.
+
+% =====================================================================================
+\section{Données, modèles aval et protocole}
+\paragraph{Quijote $P(k)$.} 2\,000 simulations N-corps (hypercube latin sur $\Omega_m,\Omega_b,h,n_s,\sigma_8$),
+spectre de la matière à $z=0$ sur 500 bins $k\in[0.0089,3.15]\,h/$Mpc. Entre 350 et 400 bins sont retirés à des
+positions aléatoires. Split figé (graine 42) : 1\,600 / 200 / 200.
+\paragraph{BloodMNIST.} 17\,092 images RGB $64\times64$, 8 classes, splits officiels 11\,959 / 1\,712 / 3\,421.
+Corruption : un bloc carré couvrant $\mathcal U(0.23,0.27)$ de l'image près du centre, plus des pixels épars
+couvrant $\mathcal U(0.23,0.27)$ de l'image.
+\paragraph{Modèles aval (imposés, identiques dans toutes les expériences).}
+MLP $500\to256\to128\to5$ sur $\log_{10}P(k)$ standardisé par bin (statistiques du train propre, bins manquants mis à
+0 après standardisation), MSE, Adam $10^{-3}$, batch 64, 300 epochs, meilleur epoch en validation ; métrique $R^2$
+par paramètre. CNN à 3 blocs [Conv $3\times3$, ReLU, MaxPool] (32, 64, 128 canaux) puis Linear$(128\cdot8\cdot8\to8)$,
+entropie croisée, Adam $10^{-3}$, batch 128, 15 epochs ; métriques accuracy et macro-F1.
+\paragraph{Configurations.} A : train propre / test propre ; B : train propre / test corrompu ;
+C : train corrompu / test corrompu ; D : train propre / test reconstruit ; E : train reconstruit / test reconstruit.
+Fraction de performance récupérée : $\rho = (s_X - s_B)/(s_A - s_B)$ ($\rho=1$ : toute la perte est récupérée).
+\paragraph{Évaluation au niveau des données.} Erreur sur les seules entrées manquantes du test : MAE de
+$\log_{10}P(k)$ (globale et en fonction de $k$) ; pour les images, MAE et PSNR pixel, et MSE séparée entre bloc central
+et pixels épars.
+\paragraph{Sélection de modèles sans données propres.} Hyperparamètres, early stopping et choix du $k$ du KNN sont
+décidés sur une \emph{sonde auto-masquée} : des entrées observées du split val sont cachées au modèle, et l'on mesure
+l'erreur sur ces entrées dont la vraie valeur est connue. Aucune décision n'utilise les données propres.
+
+% =====================================================================================
+\section{Baselines}
+\subsection{Spectres $P(k)$}
+\textbf{Moyenne} : moyenne par bin de $\log_{10}P(k)$ sur les valeurs observées du train.
+Remarque : comme le MLP met déjà les bins manquants à 0 après standardisation, c'est-à-dire à la moyenne,
+cette baseline donne par construction un score D presque identique à B.
+\textbf{KNN} : \texttt{KNNImputer} en espace $\log_{10}$ standardisé (distance euclidienne sur les bins co-observés,
+pondération par la distance), $k$ choisi par sonde auto-masquée.
+\textbf{Interpolation} : interpolation linéaire en $(\log k,\log P)$ entre bins observés, spectre par spectre, avec
+extrapolation linéaire aux bords. Elle n'utilise aucune statistique d'entraînement.
+\subsection{Images}
+\textbf{Moyenne} : moyenne par position et par canal des pixels observés du train (moyenne globale par canal au centre,
+presque jamais observé). \textbf{Inpainting} : méthodes classiques d'OpenCV, Telea (marche rapide) et Navier--Stokes,
+rayon 3.
+
+% =====================================================================================
+\section{Modèles génératifs sur données incomplètes}
+\subsection{Principes communs}
+Soit $m\in\{0,1\}^d$ le masque d'observation. La corruption est tirée indépendamment des valeurs (MCAR) : le mécanisme
+de données manquantes est \emph{ignorable}, et maximiser la vraisemblance des parties observées
+$\log p_\theta(x_o)=\log\int p_\theta(x_o,x_{\bar o})\,dx_{\bar o}$ est une procédure consistante pour apprendre
+$p_\theta(x)$. Pour un décodeur factorisé, $p(x_o\mid z)=\prod_{j:m_j=1}p(x_j\mid z)$ : il suffit de \emph{retirer
+les entrées manquantes de la perte} (perte masquée). Deux ingrédients complètent ce principe :
+\begin{itemize}
+\item \textbf{masquage auto-supervisé} : à chaque pas, une partie des entrées \emph{observées} est cachée au réseau
+(contexte $m^{ctx}$, cibles $m^{tgt}$, $m=m^{ctx}+m^{tgt}$). Le modèle apprend ainsi $p(x^{tgt}\mid x^{ctx})$,
+c'est-à-dire exactement la tâche d'imputation, sur des entrées dont la vérité est connue. Pour les images, les cibles
+sont des blocs carrés placés \emph{n'importe où} et des pixels épars, ce qui reproduit la structure de la corruption ;
+\item \textbf{assemblage} : $\hat x=m\odot x+(1-m)\odot\tilde x$, les valeurs observées ne sont jamais modifiées.
+\end{itemize}
+\textbf{Point critique.} Sur BloodMNIST, le bloc mesure environ $32\times32$ pixels et son centre n'est décalé que de
+$\pm16$ pixels : le centre de l'image (là où se trouve la cellule) n'est \emph{presque jamais observé}. Aucune méthode
+ne peut y être supervisée directement. Ce qu'elle y produit vient de l'équivariance par translation des convolutions,
+appliquée à des blocs appris en périphérie. Les rotations de $90^\circ$ et les symétries (les cellules n'ont pas
+d'orientation) sont utilisées comme augmentation, appliquées conjointement à l'image et au masque.
+
+\subsection{VAE à ELBO masqué}
+L'encodeur reçoit $[x\odot m^{ctx},m^{ctx}]$ (le masque est une entrée : un 0 manquant n'est pas un vrai 0) et
+produit $q_\phi(z\mid x_{ctx})=\mathcal N(\mu,\mathrm{diag}\,\sigma^2)$. Objectif, borne inférieure de $\log p(x_o)$ :
+\[\mathcal L=\mathbb E_{q}\Big[\tfrac{1}{2\sigma_x^2}\textstyle\sum_j m_j\,(x_j-f_\theta(z)_j)^2\Big]+\beta\,D_{KL}\big(q_\phi(z\mid x_{ctx})\,\|\,\mathcal N(0,I)\big),\]
+optimisé avec l'astuce de reparamétrisation. La reconstruction porte sur toutes les entrées observées (contexte et
+cibles cachées), ce qui en fait un autoencodeur débruitant variationnel. Imputation : décodage de $\mu$.
+Architectures : MLP $1000\to512\to256\to z\in\mathbb R^{16}$ pour $P(k)$ (la variété des spectres a une dimension
+intrinsèque d'environ 5, le nombre de paramètres) ; encodeur convolutif / décodeur en convolutions transposées,
+$z\in\mathbb R^{128}$, pour les images. $\sigma_x=0.1$, $\beta=1$.
+
+\subsection{GAN : GAIN}
+Nous écartons AmbientGAN (discriminateur comparant des faux et des vrais tous deux corrompus) : la distribution du
+centre des images n'y est pas identifiable, puisqu'il n'est jamais observé. Nous utilisons GAIN (Yoon et al., 2018),
+conçu pour l'imputation. Le générateur complète $\tilde x=m^{ctx}\odot x+(1-m^{ctx})\odot\eta$ ; le discriminateur prédit,
+\emph{pour chaque entrée}, si elle est réelle, en recevant un \emph{hint} $h=b\odot m^{ctx}+\frac12(1-b)$,
+$b\sim\mathrm{Bernoulli}(0.9)$, sans lequel l'optimum n'est pas unique :
+\[\mathcal L_D=\mathrm{BCE}\big(D(\hat x,h),m^{ctx}\big),\qquad
+\mathcal L_G=-\mathbb E\big[(1-m^{ctx})\log D(\hat x,h)\big]+\alpha\,\big\|m\odot(x-G)\big\|^2/\|m\|_1,\ \alpha=100.\]
+À l'optimum, la loi des imputations est $p(x_{\bar o}\mid x_o)$. Pour les images, $G$ et $D$ sont des U-Net
+entièrement convolutifs ($D$ rend une carte de probabilités par pixel) ; pour $P(k)$, des MLP.
+
+\subsection{Diffusion conditionnelle à masques auto-supervisés}
+La perte DDPM exige un $x_0$ complet. Nous suivons l'idée de CSDI (Tashiro et al., 2021) : on bruite uniquement
+les entrées hors contexte et on conditionne sur le contexte,
+\[x_t=\sqrt{\bar\alpha_t}\,x+\sqrt{1-\bar\alpha_t}\,\epsilon,\qquad
+\mathcal L=\big\|m^{tgt}\odot\big(x-\hat x_\theta([x_t\odot(1-m^{ctx}),\,x\odot m^{ctx},\,m^{ctx}],t)\big)\big\|^2/\|m^{tgt}\|_1 .\]
+C'est la perte de diffusion du \emph{conditionnel} $p(x^{tgt}\mid x^{ctx})$, dans la paramétrisation où le réseau
+prédit directement la donnée $x_0$ (équivalente à la prédiction du bruit, $\hat\epsilon=(x_t-\sqrt{\bar\alpha_t}\hat x_0)/\sqrt{1-\bar\alpha_t}$,
+à une pondération près en $t$). Sur la sonde auto-masquée de $P(k)$, elle converge nettement plus vite que la
+prédiction de $\epsilon$ (erreur environ 5 fois plus faible au même nombre d'epochs dans nos essais) ; nous l'avons
+donc retenue pour les deux jeux de données. À l'inférence, le contexte est tout l'observé :
+on part d'un bruit gaussien sur les entrées manquantes et on applique 50 pas DDIM avec les poids EMA ;
+plusieurs échantillons donnent une médiane (estimation ponctuelle) et un écart-type (carte d'incertitude).
+Cette approche est préférée à RePaint, une diffusion inconditionnelle contrainte à l'inférence
+(cours L4, §2.5 : $\tilde p(x)\propto p(x)\,r(x)$) : l'approximation s'y dégrade pour des contraintes dures comme
+l'inpainting. Réseaux : ResNet 1D à convolutions dilatées (champ réceptif $>500$ bins, canal $\log k$) pour $P(k)$,
+$T=200$ ; U-Net 2D (64/128/256 canaux, attention à $16\times16$) pour les images, $T=1000$ ; embedding sinusoïdal
+du pas $t$ dans chaque bloc.
+
+\tab{tab_gen.tex}{Entraînement des modèles génératifs : early stopping sur la sonde auto-masquée du val
+(MAE en espace normalisé, entrées observées cachées).}
+
+% =====================================================================================
+\section{Résultats}
+\subsection{Tableau de référence}
+Sans reconstruction, la corruption fait passer le $\bar R^2$ moyen des 5 paramètres de \factQA{} (A) à \factQB{} (B),
+et \factQC{} en ré-entraînant sur données corrompues (C). Pour les images, l'accuracy passe de \factBA{} (A) à
+\factBB{} (B) et \factBC{} (C).
+
+\subsection{Spectres $P(k)$}
+\tab{tab_quijote.tex}{Quijote, split test. $R^2$ par paramètre, $\bar R^2$ moyen, fraction récupérée
+$\rho$ (sur $\bar R^2$) et MAE de $\log_{10}P(k)$ sur les bins manquants.}
+\fig{quijote_mae_vs_k.png}{.75}{Erreur absolue moyenne de $\log_{10}P(k)$ sur les bins manquants (test), en fonction de $k$.
+La zone grisée correspond aux oscillations acoustiques baryoniques (BAO).}
+\fig{quijote_ratio.png}{1}{Rapport $P_{\rm rec}/P_{\rm clean}$ pour trois spectres de test.}
+\fig{quijote_r2_D.png}{.8}{$R^2$ par paramètre, configuration D (modèle entraîné sur propre, testé sur reconstruit).}
+
+\subsection{Images BloodMNIST}
+\tab{tab_blood.tex}{BloodMNIST $64\times64$, split test. Accuracy, macro-F1, fraction récupérée $\rho$ (accuracy),
+erreurs pixel sur les pixels manquants (échelle $[0,1]$), séparées entre bloc central et pixels épars.}
+\fig{blood_grid.png}{.95}{Images de test : propre, corrompue, puis reconstruction par chaque méthode.}
+\fig{blood_diffusion_uncertainty.png}{.95}{Diffusion : médiane de 8 échantillons et écart-type par pixel. L'incertitude
+se concentre dans le bloc central.}
+\fig{blood_confusion_D.png}{1}{Matrices de confusion du CNN entraîné sur propre (A, B, puis D pour chaque méthode).}
+
+\subsection{Synthèse}
+\fig{recovered_fraction.png}{.95}{Fraction de la performance propre récupérée, $\rho$, pour D et E.}
+
+% =====================================================================================
+\section{Discussion : les cinq questions}
+\paragraph{1. Quelle méthode est la meilleure, et les deux niveaux concordent-ils ?}
+Sur $P(k)$, \factQAgree{} (meilleure erreur : \factQBestData, MAE $=\factQBestDataErr$ ; meilleur D :
+\factQBestTask, $\bar R^2=\factQBestTaskScore$, $\rho=\factQBestTaskFrac$). Sur les images, \factBAgree{}
+(meilleure erreur : \factBBestData ; meilleur D : \factBBestTask, accuracy $=\factBBestTaskScore$, $\rho=\factBBestTaskFrac$).
+L'erreur pixel et l'utilité aval mesurent des choses différentes. Une reconstruction qui prédit la moyenne
+conditionnelle (VAE, interpolation, inpainting) minimise l'erreur quadratique mais lisse les textures. Une
+reconstruction échantillonnée (GAIN, diffusion) restitue des détails réalistes mais pénalisés en MSE, car ils ne sont
+pas exactement aux bons endroits. Pour le classifieur, ce qui compte est que les traits discriminants (forme du noyau,
+granulations) soient présents.
+En E, où le modèle aval est ré-entraîné sur les données reconstruites, la meilleure méthode est \factQBestE{}
+($\bar R^2=\factQBestEScore$) pour $P(k)$ et \factBBestE{} (accuracy $=\factBBestEScore$) pour les images. E est
+plus tolérant que D : le modèle s'adapte aux artefacts systématiques de la reconstruction.
+
+\paragraph{2. Les modèles génératifs battent-ils les baselines ?}
+Sur $P(k)$ : \factQGenVsBase. Sur les images : \factBGenVsBase.
+L'interpolation log-log est une baseline très forte pour les spectres : $P(k)$ est une fonction lisse, et avec 25\,\%
+des bins observés à des positions aléatoires, les trous sont courts. Ses défauts attendus sont
+systématiques : elle lisse les oscillations BAO et extrapole mal aux bords de l'intervalle en $k$ (voir l'erreur en fonction de $k$). Un modèle génératif n'a un avantage
+que là où il faut une connaissance \emph{de la population} des spectres. Pour les images, la situation est inverse :
+un bloc d'environ $32\times32$ pixels au centre dépasse largement ce qu'une méthode locale peut propager depuis les
+bords (inpainting de Telea et NS : couleurs étalées, sans structure), et c'est là qu'un modèle appris peut apporter
+quelque chose.
+
+\paragraph{3. La reconstruction est-elle plus utile pour le tabulaire ou pour les images ?}
+La fraction récupérée maximale est de \factQFracMax{} pour $P(k)$ et de \factBFracMax{} pour les images.
+Deux différences structurelles l'expliquent. (i) Pour $P(k)$, l'information est redondante : un spectre est une
+fonction lisse de 5 paramètres, donc 100 à 150 bins observés suffisent presque à le déterminer, et la reconstruction
+« rend » simplement l'information au MLP sous une forme qu'il sait lire. (ii) Pour les images, le bloc central
+supprime l'objet à classer lui-même : l'information perdue n'est pas redondante avec la périphérie, et aucune
+reconstruction ne peut la recréer. Elle ne peut produire qu'une cellule \emph{plausible}.
+
+\paragraph{4. Quels paramètres cosmologiques sont récupérables ?}
+Même sur données propres (A), les $R^2$ sont : \factQParamsA. Bien contraints ($R^2\ge0.8$) : \factQGoodParams ;
+mal contraints ($R^2<0.5$) : \factQBadParams. Physiquement, $\sigma_8$ fixe l'amplitude globale de $P(k)$, visible à
+tous les $k$, et devrait donc rester le plus robuste à la corruption. $\Omega_m$ déplace le \emph{turnover} aux grandes échelles (petits
+$k$, peu de bins et fort bruit de variance cosmique) et change la pente. $n_s$ incline le spectre et se lit sur toute
+la gamme. $h$ est en grande partie dégénéré avec $\Omega_m$ (la forme dépend surtout de $\Omega_m h$).
+$\Omega_b$ n'imprime que des oscillations BAO de quelques pourcents vers $k\approx0.05$--$0.3\,h/$Mpc : c'est le signal
+le plus fragile, et c'est précisément celui que les méthodes lissantes effacent (voir le rapport
+$P_{\rm rec}/P_{\rm clean}$ et la carte des $R^2$ par paramètre en D).
+
+\paragraph{5. Quels sont les risques des données reconstruites ?}
+(i) \emph{Valeurs plausibles mais fausses} : au centre des images, jamais observé, les modèles génératifs produisent
+une cellule réaliste qui peut appartenir à une autre classe que la vraie. La carte d'écart-type de la diffusion montre
+que c'est là que l'incertitude est maximale, alors que l'image médiane paraît nette et sûre d'elle.
+(ii) \emph{Biais vers la moyenne} : une imputation par moyenne conditionnelle (VAE, KNN, interpolation) tire les
+échantillons vers des cosmologies ou des cellules « typiques », réduit la variance et peut décaler les paramètres
+inférés vers le centre de l'hypercube.
+(iii) \emph{Fausse confiance} : un modèle aval appliqué à des données reconstruites ne sait pas qu'elles sont
+reconstruites. Il faut propager l'incertitude (imputations multiples, échantillons de la diffusion) et ne jamais
+traiter une reconstruction comme une mesure.
+(iv) Dans un contexte médical, une reconstruction peut \emph{inventer} une morphologie pathologique ou en effacer une :
+elle ne doit servir qu'avec un marquage explicite des zones reconstruites.
+
+% =====================================================================================
+\section{Limites et conclusion}
+Les résultats reposent sur une seule graine pour les modèles aval (le pipeline accepte plusieurs graines :
+\texttt{--seeds 42 43 44}). Le budget de calcul (GPU portable 6\,Go) limite la taille des U-Net et le nombre d'epochs
+des modèles d'images. Les hyperparamètres génératifs n'ont été que peu explorés, faute de temps.
+Méthodologiquement, l'essentiel tient en trois idées : apprendre la vraisemblance des seules parties observées
+(valide sous MCAR), s'auto-superviser en cachant des valeurs observées, et sélectionner les modèles sans jamais
+toucher aux données propres.
+
+\paragraph{Reproductibilité.} Code : dépôt du projet. Ordre d'exécution :
+\begin{enumerate}\itemsep0pt
+\item \texttt{notebooks/projet\_complet.ipynb} (baselines, entraînements, évaluation, figures), exporté en HTML
+\item \texttt{python scripts/build\_report.py} (ce rapport) ; les deux étapes : \texttt{python scripts/run\_all.py}
+\end{enumerate}
+
+\paragraph{Références.}
+\small
+Villaescusa-Navarro et al. (2020), \emph{The Quijote simulations}, ApJS 250, 2. ---
+Yang et al. (2023), \emph{MedMNIST v2}, Sci. Data 10, 41. ---
+Kingma \& Welling (2014), \emph{Auto-Encoding Variational Bayes}. ---
+Mattei \& Frellsen (2019), \emph{MIWAE}, ICML. ---
+Goodfellow et al. (2014), \emph{Generative Adversarial Nets}. ---
+Yoon, Jordon \& van der Schaar (2018), \emph{GAIN}, ICML. ---
+Bora, Price \& Dimakis (2018), \emph{AmbientGAN}, ICLR. ---
+Sohl-Dickstein et al. (2015), \emph{Deep Unsupervised Learning using Nonequilibrium Thermodynamics}. ---
+Ho, Jain \& Abbeel (2020), \emph{DDPM}. --- Song, Meng \& Ermon (2021), \emph{DDIM}. ---
+Tashiro et al. (2021), \emph{CSDI}, NeurIPS. --- Lugmayr et al. (2022), \emph{RePaint}, CVPR. ---
+Telea (2004), \emph{An image inpainting technique based on the fast marching method}.
+\end{document}

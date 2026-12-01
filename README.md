@@ -24,8 +24,9 @@ Il faut d'abord placer dans `data/` les quatre fichiers du SharePoint : `quijote
 `quijote_pk_clean.npz`, `bloodmnist_64_corrupted_b23-27c.npz` et `bloodmnist_64.npz`.
 
 `run_all.py` exécute le notebook `notebooks/projet_complet.ipynb`, l'exporte en HTML dans `results/notebooks_html/`, puis
-compile le rapport (`report/rapport.pdf`). La première fois, ça prend environ 3 h sur notre RTX 4050 portable, dont
-2 h rien que pour la diffusion sur les images. Les reconstructions sont sauvegardées : une deuxième exécution les
+compile le rapport (`report/rapport.pdf`). La première exécution est longue : chez nous, sur une RTX 4050 portable,
+elle a pris plus de 5 h, dont 5 h 26 rien que pour la diffusion sur les images, parce que le GPU était bridé en
+puissance. En mode performance, il faut plutôt compter autour de 3 h. Les reconstructions sont sauvegardées : une deuxième exécution les
 réutilise et ne prend plus qu'une vingtaine de minutes. Pour tout ré-entraîner, il suffit de passer `RETRAIN = True` au
 début du notebook. Si seul le rapport doit être refait : `python scripts/run_all.py --from report`.
 

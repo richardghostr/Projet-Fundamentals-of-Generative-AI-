@@ -137,8 +137,9 @@ Pour les réseaux, le pas $t$ est encodé par un embedding sinusoïdal (L4 diapo
 on utilise un ResNet 1D à convolutions dilatées (1 à 64, deux fois) : son champ réceptif couvre les 500 bins, et un canal
 supplémentaire donne $\log k$ au réseau. Pour les images, on utilise un U-Net 2D (L4 diapo 71) à 7 canaux d'entrée,
 avec 64/128/256 canaux et une attention au niveau 16×16. Le bruitage suit un $\beta$ linéaire de $10^{-4}$ à $0{,}02$ sur
-$T=1000$ pas pour les images, et de $10^{-4}$ à $0{,}05$ sur $T=200$ pour P(k). L'entraînement sur les images prend
-environ 1 h 20 sur notre GPU (40 epochs).
+$T=1000$ pas pour les images, et de $10^{-4}$ à $0{,}05$ sur $T=200$ pour P(k). Sur notre GPU portable, l'entraînement
+(40 epochs) et l'imputation des images ont pris 5 h 26 au total, le GPU ayant été bridé une bonne partie du temps. Sur
+P(k), la diffusion a pris 24 min.
 
 Une autre piste aurait été d'entraîner une diffusion non conditionnelle (Ambient Diffusion), puis de faire l'inpainting
 avec RePaint. C'est la section 2.5 du cours (« multiplying distributions »), avec $r(x) = \mathbb 1[x_o = y_o]$. Mais

@@ -152,4 +152,26 @@ Une proposition de découpage :
 2. **Clément (1 min 40)** : les images, la grille de reconstructions, les résultats D/E, les risques.
 3. **Oussama (1 min 40)** : P(k), l'erreur en fonction de k, les R² par paramètre, la fraction récupérée et la conclusion.
 
-Les chiffres sont à compléter avec ceux du tableau final.
+## Les chiffres à avoir en tête
+
+| | Quijote ($R^2$ moyen) | BloodMNIST (accuracy) |
+|---|---|---|
+| A (propre) | 0,79 | 0,95 |
+| B (corrompu, rien fait) | −0,93 | 0,04 |
+| C (ré-entraîné sur corrompu) | 0,35 | 0,85 |
+| D avec la diffusion | 0,62 (ρ = 0,90) | 0,795 (ρ = 0,83) |
+| E avec la diffusion | 0,63 | 0,90 |
+
+Ce qu'il faut savoir raconter :
+
+- **L'interpolation sur P(k)** a la meilleure erreur moyenne (0,004) mais un des pires R² en D (0,18). Ses erreurs se
+  concentrent aux petits $k$, où elle doit extrapoler (P(k) surestimé d'un facteur 2,3 au premier bin), et c'est là que
+  se lisent $\Omega_m$, $n_s$ et $h$.
+- **La diffusion** est la meilleure au niveau tâche sur les deux jeux de données. Sur les images, elle est aussi la
+  meilleure en erreur pixel (PSNR 21,5 dB).
+- **Le VAE** a presque la même erreur pixel que la diffusion, mais fait moins bien que l'inpainting en D : trop flou.
+- **GAIN** produit des stries multicolores sur les images (accuracy de 0,28 en D, pire que la moyenne). Il est correct
+  sur P(k) (0,43).
+- **Paramètres** : $\sigma_8$ > 0,99 partout ; $\Omega_m$ 0,94 ; $n_s$ 0,72 ; $h$ et $\Omega_b$ au mieux 0,31 et 0,16
+  (déjà 0,58 et 0,51 sur propre).
+- **En B**, le CNN tombe à 4 % d'accuracy, moins que le hasard (12,5 %).

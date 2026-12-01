@@ -1,4 +1,4 @@
-"""Génère les tableaux LaTeX et les « faits clés » du rapport à partir de results/tables/*.csv,
+"""Génère les tableaux LaTeX et les chiffres de référence du rapport à partir de results/tables/*.csv,
 puis compile report/rapport.tex en PDF (MiKTeX / TeX Live).
 
     python scripts/build_report.py          # tables + facts + PDF
@@ -94,62 +94,19 @@ def table_gen_training():
     return "\n".join(rows)
 
 
-# ---------------------------------------------------------------------------- faits clés
+# ---------------------------------------------------------------------------- chiffres de référence
 def facts(dq, db):
+    """Scores des configurations A, B, C (R² moyen pour Quijote, accuracy pour les images)."""
     F = {}
-
-    def ref(df, cfg, col):
-        return float(df[(df.config == cfg) & (df.method == "-")][col].iloc[0])
-
-    for key, df, score, err, base in (("Q", dq, "R2_mean", "MAE_log10P", BASE_Q),
-                                      ("B", db, "accuracy", "MAE_px", BASE_B)):
+    for key, df, score in (("Q", dq, "R2_mean"), ("B", db, "accuracy")):
         for cfg in "ABC":
-            F[f"{key}{cfg}"] = f(ref(df, cfg, score))
-        D, E = df[df.config == "D"].set_index("method"), df[df.config == "E"].set_index("method")
-        if len(D) == 0:
-            continue
-        best_data = D[err].idxmin()
-        best_task = D[score].idxmax()
-        best_E = E[score].idxmax()
-        F[f"{key}BestData"], F[f"{key}BestDataErr"] = lab(best_data), f(D.loc[best_data, err], 4)
-        F[f"{key}BestTask"], F[f"{key}BestTaskScore"] = lab(best_task), f(D.loc[best_task, score])
-        F[f"{key}BestTaskFrac"] = f(D.loc[best_task, f"frac_{score}"], 2)
-        F[f"{key}BestE"], F[f"{key}BestEScore"] = lab(best_E), f(E.loc[best_E, score])
-        F[f"{key}Agree"] = ("les deux niveaux concordent : la même méthode est la meilleure en erreur de reconstruction et en performance aval"
-                            if best_data == best_task else
-                            f"les deux niveaux ne concordent pas : {lab(best_data)} minimise l'erreur de reconstruction, "
-                            f"mais {lab(best_task)} donne la meilleure performance aval")
-        bases = [m for m in base if m in D.index and m != "mean"] or [m for m in base if m in D.index]
-        gens = [m for m in GENS if m in D.index]
-        if bases and gens:
-            bb_, bg = D.loc[bases, score].idxmax(), D.loc[gens, score].idxmax()
-            delta = D.loc[bg, score] - D.loc[bb_, score]
-            be, ge = D.loc[bases, err].idxmin(), D.loc[gens, err].idxmin()
-            F[f"{key}BestBase"], F[f"{key}BestGen"] = lab(bb_), lab(bg)
-            F[f"{key}GenVsBase"] = (
-                f"au niveau tâche (D), le meilleur modèle génératif ({lab(bg)}, {f(D.loc[bg, score])}) "
-                + ("dépasse" if delta > 0.005 else "n'améliore pas significativement" if delta > -0.005 else "reste en dessous de")
-                + f" la meilleure baseline ({lab(bb_)}, {f(D.loc[bb_, score])}) ; au niveau données, "
-                + (f"{lab(ge)} ({f(D.loc[ge, err], 4)}) fait mieux que {lab(be)} ({f(D.loc[be, err], 4)})"
-                   if D.loc[ge, err] < D.loc[be, err] else
-                   f"{lab(be)} ({f(D.loc[be, err], 4)}) reste meilleure que {lab(ge)} ({f(D.loc[ge, err], 4)})"))
-        fr = D[f"frac_{score}"].dropna()
-        F[f"{key}FracMax"] = f(fr.max(), 2) if len(fr) else "--"
-    # paramètres cosmologiques
-    A = dq[(dq.config == "A") & (dq.method == "-")].iloc[0]
-    good = [n for n in C.PARAM_NAMES if A[f"R2_{n}"] >= 0.8]
-    bad = [n for n in C.PARAM_NAMES if A[f"R2_{n}"] < 0.5]
-    F["QGoodParams"] = ", ".join(PNAME[n] for n in good) or "aucun"
-    F["QBadParams"] = ", ".join(PNAME[n] for n in bad) or "aucun"
-    F["QParamsA"] = ", ".join(f"{PNAME[n]} : {f(A[f'R2_{n}'], 2)}" for n in C.PARAM_NAMES)
+            F[f"{key}{cfg}"] = f(float(df[(df.config == cfg) & (df.method == "-")][score].iloc[0])).replace(".", "{,}")  # virgule décimale
     return F
 
 
 def write_facts(F):
-    def mac(k):  # noms de macros LaTeX sans chiffres
-        return "fact" + "".join(c for c in k if c.isalpha())
-    lines = ["% Généré par scripts/build_report.py — ne pas éditer"]
-    lines += [f"\\newcommand{{\\{mac(k)}}}{{{v}}}" for k, v in F.items()]
+    lines = ["% Généré par scripts/build_report.py, ne pas modifier à la main"]
+    lines += [f"\\newcommand{{\\fact{k}}}{{{v}}}" for k, v in F.items()]
     (GEN / "facts.tex").write_text("\n".join(lines), encoding="utf-8")
 
 
